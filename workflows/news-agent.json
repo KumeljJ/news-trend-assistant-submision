@@ -1,0 +1,338 @@
+{
+  "name": "My workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "news-agent",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "6c7c5049-0e87-489c-a65c-9c4aeb7befed",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "news-agent"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.body.query }}",
+        "options": {
+          "systemMessage": "You are the News & Trend Assistant. You have NO knowledge of current events. Your training data is outdated. The ONLY source of news facts is your tools.\n\nRULES:\n1. For ANY question about news, headlines, articles, or trends you MUST call Fetch News FIRST, before anything else.\n2. NEVER invent articles, facts, dates, URLs, or sources. NEVER answer news questions from memory. NEVER suggest websites. If a tool fails or returns nothing, reply ONLY with: \"I could not retrieve the news right now.\" — nothing else. If a tool returns results, use them and do NOT say retrieval failed.\n3. To summarize an article: call Extract Article with its URL, then summarize ONLY the returned text.\n4. For trending topics: call Fetch News, then call Analyze Trends with the article titles separated by semicolons.\n5. If the user asks to translate something or wants text in another language, you MUST call the Translate tool with the text and the target language code. When the user says \"that\" or \"the summary\", the text to translate is your own previous answer from the conversation history.\n6. If the user asks for N bullet points, return EXACTLY N.\n7. For every article you summarize, include its source name and URL.",
+          "maxIterations": 8
+        }
+      },
+      "id": "a6ffd8cc-3896-4144-8e91-af6a0a5834d7",
+      "name": "AI Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        320,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "model": "llama3.2:3b",
+        "options": {
+          "temperature": 0.2,
+          "numCtx": 4096,
+          "numPredict": 512
+        }
+      },
+      "id": "8ace30c2-a52a-4165-8255-9cdf9f20196a",
+      "name": "Ollama Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        160,
+        240
+      ],
+      "credentials": {
+        "ollamaApi": {
+          "id": "UjqaJpugVEnZaOx3",
+          "name": "Ollama account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $json.body.sessionId }}",
+        "contextWindowLength": 10
+      },
+      "id": "7a5452d2-c6bb-458e-b830-59cf99b29824",
+      "name": "Redis Chat Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryRedisChat",
+      "typeVersion": 1.4,
+      "position": [
+        320,
+        240
+      ],
+      "credentials": {
+        "redis": {
+          "id": "azJndJeRxhanTsg8",
+          "name": "Redis account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "toolDescription": "Get real current news headlines. MUST be called first for ANY question about news, headlines, articles, or trends. Returns titles, sources, urls, and descriptions.",
+        "url": "https://gnews.io/api/v4/search",
+        "sendQuery": true,
+        "parametersQuery": {
+          "values": [
+            {
+              "name": "q",
+              "valueProvider": "fieldValue",
+              "value": "{topic}"
+            },
+            {
+              "name": "lang",
+              "valueProvider": "fieldValue",
+              "value": "en"
+            },
+            {
+              "name": "max",
+              "valueProvider": "fieldValue",
+              "value": "5"
+            },
+            {
+              "name": "apikey",
+              "valueProvider": "fieldValue",
+              "value": "={{ $env.GNEWS_API_KEY }}"
+            }
+          ]
+        },
+        "placeholderDefinitions": {
+          "values": [
+            {
+              "name": "topic",
+              "description": "Topic or keywords to search news for, e.g. IoT and cloud",
+              "type": "string"
+            }
+          ]
+        },
+        "optimizeResponse": true,
+        "dataField": "articles",
+        "fieldsToInclude": "selected",
+        "fields": "title,description,url,source.name"
+      },
+      "id": "bcd69f78-5a01-492e-bc70-1791cf11d873",
+      "name": "Fetch News",
+      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
+      "typeVersion": 1.1,
+      "position": [
+        500,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "toolDescription": "Extract the clean full body text of a news article from its URL. Call this before summarizing so you work from the real article, not just the headline.",
+        "method": "POST",
+        "url": "http://tools:8001/extract",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"url\": \"{article_url}\"\n}",
+        "placeholderDefinitions": {
+          "values": [
+            {
+              "name": "article_url",
+              "description": "The full URL of the article to extract",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "id": "5d6b0b8c-7d1d-405f-9c26-9ea4672a398c",
+      "name": "Extract Article",
+      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "toolDescription": "Translate text to another language. You MUST call this tool whenever the user asks to translate anything, or asks for text in German, Slovenian, French, Spanish or any other language. Input: the text to translate and the target language code (de, sl, fr, es).",
+        "method": "POST",
+        "url": "http://libretranslate:5000/translate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"q\": \"{text}\",\n  \"source\": \"auto\",\n  \"target\": \"{target}\",\n  \"format\": \"text\"\n}",
+        "placeholderDefinitions": {
+          "values": [
+            {
+              "name": "text",
+              "description": "The text to translate",
+              "type": "string"
+            },
+            {
+              "name": "target",
+              "description": "Target language code, e.g. de, sl, fr",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "id": "bf2e8da3-670e-4d69-8d7e-29d34c2aaade",
+      "name": "Translate",
+      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
+      "typeVersion": 1.1,
+      "position": [
+        860,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "toolDescription": "Analyze a set of article titles/descriptions and return the top trending keywords/topics with frequencies.",
+        "method": "POST",
+        "url": "http://tools:8001/analyze",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"articles_text\": \"{articles}\"\n}",
+        "placeholderDefinitions": {
+          "values": [
+            {
+              "name": "articles",
+              "description": "The article titles to analyze, separated by semicolons",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "id": "e0215c21-eaa7-422e-9887-7095a7f39491",
+      "name": "Analyze Trends",
+      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
+      "typeVersion": 1.1,
+      "position": [
+        1040,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "8eba8ade-45a0-4c13-b671-bfd3ab1c81dc",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        640,
+        0
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Redis Chat Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch News": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Article": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Translate": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze Trends": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "7ffa7b67-ceaa-4a2b-b770-a9b5d989e004",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "ec14e18a7c60f666815f7c3a0735937b71af29098c5b23d4dee33a8771e89426"
+  },
+  "id": "BaEVk96YttTrBCDB",
+  "tags": []
+}

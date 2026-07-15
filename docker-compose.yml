@@ -1,0 +1,107 @@
+name: news-trend-assistant
+
+services:
+  ollama:
+    image: ollama/ollama:0.9.0            
+    container_name: nta-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    # GPU on a GCE GPU VM — uncomment and install the NVIDIA 
+     deploy:
+       resources:
+         reservations:
+           devices:
+             - driver: nvidia
+               count: all
+               capabilities: [gpu]
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: nta-redis
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  libretranslate:
+    image: libretranslate/libretranslate:v1.6.2
+    container_name: nta-libretranslate
+    ports:
+      - "5000:5000"
+    environment:
+      - LT_LOAD_ONLY=en,de,sl,fr,es      # trim languages = faster start, less RAM
+    restart: unless-stopped
+
+  tools:
+    build: ./services/tools              # FastAPI: /extract (trafilatura) + /analyze (trends)
+    container_name: nta-tools
+    ports:
+      - "8001:8001"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request;urllib.request.urlopen('http://localhost:8001/health')\" || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  n8n:
+    image: n8nio/n8n:1.94.1             
+    container_name: nta-n8n
+    ports:
+      - "5678:5678"
+    environment:
+      - N8N_HOST=localhost
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=http
+      - WEBHOOK_URL=http://localhost:5678/
+      - GENERIC_TIMEZONE=Europe/Vienna
+      - N8N_DIAGNOSTICS_ENABLED=false
+      - N8N_PERSONALIZATION_ENABLED=false
+      - N8N_RUNNERS_ENABLED=true
+      - OLLAMA_HOST=http://ollama:11434
+      - GNEWS_API_KEY=${GNEWS_API_KEY}   
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - sqlite_data:/data              
+    depends_on:
+      - ollama
+      - redis
+      - tools
+      - libretranslate
+    restart: unless-stopped
+
+  gateway:
+    build: ./services/gateway           
+    container_name: nta-gateway
+    ports:
+      - "8000:8000"
+    environment:
+      - N8N_WEBHOOK_URL=http://n8n:5678/webhook/news-agent
+      - SQLITE_PATH=/data/assistant.db
+      - METRICS_PATH=/data/metrics.jsonl
+    volumes:
+      - sqlite_data:/data
+    depends_on:
+      - n8n
+    restart: unless-stopped
+
+volumes:
+  ollama_models:
+  redis_data:
+  n8n_data:
+  sqlite_data:

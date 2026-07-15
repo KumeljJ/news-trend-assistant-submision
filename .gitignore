@@ -1,0 +1,11 @@
+.env
+__pycache__/
+*.pyc
+.venv/
+venv/
+data/*.db
+data/*.jsonl
+eval/logs/*.jsonl
+figures/*.png
+.n8n/
+*.tar.gz
